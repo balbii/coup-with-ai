@@ -37,17 +37,18 @@ class Jogador:
 
     def revelar_carta(self, carta: Carta):
         if carta not in self.cartas:
-            raise ValueError("O jogador não possui essa carta.")
+            return False
 
         self.cartas.remove(carta)
         self.cartas_mortas.append(carta)
+        return True
 
 
 # 4. CLASSE ESTADO DO JOGO
 @dataclass
 class EstadoDoJogo:
     jogadores: List[Jogador]
-    baralho: List[Carta] = field(default_factory=list)
+    baralho: List[Carta] = field(default_factory=list)    
     turno_atual: int = 0
     historico: List[str] = field(default_factory=list)
 
@@ -91,6 +92,13 @@ class EstadoDoJogo:
     def jogador_da_vez(self):
         return self.jogadores[self.turno_atual]
 
+    def obter_descarte(self):
+        return [
+            carta
+            for jogador in self.jogadores
+            for carta in jogador.cartas_mortas
+        ]
+
     def mostrar_estado(self):
         print("\n===== ESTADO DO JOGO =====")
 
@@ -105,5 +113,6 @@ class EstadoDoJogo:
             print(f"Vivo: {jogador.esta_vivo}")
 
         print(f"\nCartas no baralho: {len(self.baralho)}")
+        print(f"Cartas no descarte: {len(self.obter_descarte())}")
         print(f"Turno de: {self.jogador_da_vez.nome}")
         print(f"Histórico: {self.historico}")
