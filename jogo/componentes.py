@@ -40,6 +40,27 @@ ACOES_COM_ALVO = {
     Acao.EXTORQUIR
 }
 
+# Ações em que o alvo perde uma influência
+ACOES_QUE_TIRAM_INFLUENCIA = {
+    Acao.GOLPE,
+    Acao.ASSASSINAR
+}
+
+# 2.2 RESPOSTA DE OUTRO JOGADOR A UMA AÇÃO DECLARADA
+class TipoReacao(Enum):
+    DESAFIO = "Desafio"
+    BLOQUEIO = "Bloqueio"
+
+@dataclass(frozen=True)
+class Reacao:
+    tipo: TipoReacao
+    influencia: Optional[Personagem] = None
+
+    def __str__(self):
+        if self.influencia is None:
+            return self.tipo.value
+        return f"{self.tipo.value} com {self.influencia.value}"
+
 
 # 3. MAPEAMENTO GLOBAL EFEITOS DE PERSONAGEM
 
