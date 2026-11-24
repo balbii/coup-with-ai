@@ -5,7 +5,15 @@ from typing import List, Optional, Tuple
 import random
 
 from .componentes import Personagem, Acao, Carta, Jogador
-from .componentes import ACOES_COM_ALVO, PERSONAGEM_POR_ACAO, BLOQUEIO_POR_ACAO
+from .componentes import Reacao, TipoReacao
+from .componentes import ACOES_COM_ALVO, ACOES_QUE_TIRAM_INFLUENCIA
+from .componentes import PERSONAGEM_POR_ACAO, BLOQUEIO_POR_ACAO
+
+# Custo em moedas das ações que exigem pagamento
+CUSTO_POR_ACAO = {
+    Acao.GOLPE: 7,
+    Acao.ASSASSINAR: 3
+}
 
 
 
@@ -17,6 +25,7 @@ class EstadoDoJogo:
     turno_atual: int = 0
     historico: List[str] = field(default_factory=list)
     seed : int = None
+    rng: random.Random = None
 
     cartas_em_troca: List[Carta] = field(default_factory=list)    
     alvo_acao: Jogador = None
@@ -50,11 +59,10 @@ class EstadoDoJogo:
             for _ in range(3)
         ]
 
-        if seed is not None:
-            random.seed(seed)
+        rng = random.Random(seed)
 
         # Embaralha as 15 cartas
-        random.shuffle(baralho)
+        rng.shuffle(baralho)
 
         # Distribui 2 cartas por jogador
         for jogador in jogadores:
@@ -66,7 +74,8 @@ class EstadoDoJogo:
             baralho=baralho,
             turno_atual=0,
             historico=["Partida iniciada"],
-            seed=seed
+            seed=seed,
+            rng=rng
         )
 
     @property
@@ -124,6 +133,98 @@ class EstadoDoJogo:
                 return jogador
 
         raise ValueError("Jogador não encontrado.")
+
+    # 8.1 AÇÕES QUE O JOGADOR DA VEZ PODE DECLARAR AGORA
+    def acoes_disponiveis(self):
+        moedas = self.jogador_da_vez.moedas
+
+        if moedas >= 10:
+            return [Acao.GOLPE]
+
+        return [
+            acao
+            for acao in Acao
+            if moedas >= CUSTO_POR_ACAO.get(acao, 0)
+        ]
+
+    # 8.2 ALVOS QUE O JOGADOR DA VEZ PODE ESCOLHER
+    def alvos_disponiveis(self):
+        return [
+            jogador
+            for jogador in self.jogadores
+            if jogador.esta_vivo
+            and jogador is not self.jogador_da_vez
+        ]
+
+    # 8.3 REAÇÕES QUE UM JOGADOR PODE DECLARAR AGORA
+    def reacoes_disponiveis(self, nome: str):
+        if self.acao_pendente is None or self.desafio is not None:
+            return []
+
+        jogador = self._buscar_jogador(nome)
+
+        # Com bloqueio declarado, só resta desafiar o bloqueio
+        if self.bloqueio is not None:
+            if jogador is self.bloqueio:
+                return []
+            return [Reacao(TipoReacao.DESAFIO)]
+
+        if jogador is self.jogador_da_vez:
+            return []
+
+        reacoes = []
+
+        if self.acao_pendente in PERSONAGEM_POR_ACAO:
+            reacoes.append(Reacao(TipoReacao.DESAFIO))
+
+        # Assassinar e Extorquir só podem ser bloqueados pelo alvo
+        if (
+            self.acao_pendente not in ACOES_COM_ALVO
+            or jogador is self.alvo_acao
+        ):
+            reacoes.extend(
+                Reacao(TipoReacao.BLOQUEIO, personagem)
+                for personagem in BLOQUEIO_POR_ACAO[self.acao_pendente]
+            )
+
+        return reacoes
+
+    # 8.4 QUEM PERDE INFLUÊNCIA NO DESAFIO CORRENTE
+    @property
+    def perdedor_do_desafio(self):
+        if self.desafio is None:
+            return None
+
+        if not self.sucesso_desafio:
+            return self.desafio
+
+        if self.bloqueio is not None:
+            return self.bloqueio
+
+        return self.jogador_da_vez
+
+    # 8.5 SE A AÇÃO PENDENTE AINDA VAI ACONTECER
+    def _motivo_sem_efeito(self):
+        if self.acao_pendente is None:
+            return "Nenhuma acao declarada."
+
+        if (
+            self.acao_pendente in ACOES_COM_ALVO
+            and not self.alvo_acao.esta_vivo
+        ):
+            return "Acao sem efeito: alvo fora do jogo."
+
+        if self.bloqueio is not None:
+            if self.sucesso_desafio is not True:
+                return "Acao bloqueada."
+        elif self.sucesso_desafio is True:
+            return "Acao contestada."
+
+        return None
+
+    @property
+    def acao_tera_efeito(self):
+        return self._motivo_sem_efeito() is None
 
     # 9. JOGADOR DA VEZ DECLARA AS ACAO
     def declarar_acao(
@@ -188,14 +289,12 @@ class EstadoDoJogo:
             )
 
         # Valida o custo
-        if acao in {Acao.GOLPE, Acao.ASSASSINAR}:
+        custo = CUSTO_POR_ACAO.get(acao, 0)
 
-            custo = 7 if acao == Acao.GOLPE else 3
-
-            if jogador.moedas < custo:
-                raise ValueError(
-                    f"São necessárias {custo} moedas."
-                )
+        if jogador.moedas < custo:
+            raise ValueError(
+                f"São necessárias {custo} moedas."
+            )
 
         self.acao_pendente = acao
         self.alvo_acao = vitima
@@ -270,7 +369,6 @@ class EstadoDoJogo:
         
         # Valida se jogador existe e está vivo
         jogador_desafiando = self._buscar_jogador(nome_jogador_desafiando)
-        self.desafio_pendente = True
 
         # Valida se acao ainda não foi declarada
         if self.acao_pendente is None:
@@ -307,6 +405,7 @@ class EstadoDoJogo:
             jogador = self.jogador_da_vez
         
         self.desafio = jogador_desafiando
+        self.desafio_pendente = True
 
         # REGISTRA A AÇÃO NO HISTÓRICO
         descricao = f"{jogador_desafiando.nome}: DESAFIOU {jogador.nome}"
@@ -319,7 +418,7 @@ class EstadoDoJogo:
             # Jogador revela influência e troca
             jogador.cartas.remove(carta)
             self.baralho.append(carta)
-            random.shuffle(self.baralho)
+            self.rng.shuffle(self.baralho)
             jogador.cartas.append(self.baralho.pop())
             return
         else:
@@ -333,32 +432,23 @@ class EstadoDoJogo:
 
         if self.desafio is None:
             raise ValueError("Nenhum desafio para ser resolvido.")
-        
-        if indice_carta is None:
-            raise ValueError("Deve indicar carta a ser devolvida.")
-        
-        # determina tipo do desafio e resultado
-        if self.sucesso_desafio:
-            
-            if self.bloqueio:
-                # quem fez o bloqueio perde a carta
-                vitima = self.bloqueio
-            else:
-                # quem fez a acao normal perde a carta
-                vitima = self.jogador_da_vez 
-    
-            # REGISTRA A AÇÃO NO HISTÓRICO
-            descricao = f"SUCESSO NO DESAFIO"
-            self.historico.append(descricao)     
 
-        else: 
-            # quem fez desafio perde uma carta
-            vitima = self.desafio
-        
-            # REGISTRA A AÇÃO NO HISTÓRICO
-            descricao = f"FALHA NO DESAFIO"
-            self.historico.append(descricao) 
-        
+        vitima = self.perdedor_do_desafio
+
+        if (
+            type(indice_carta) is not int
+            or not 0 <= indice_carta < len(vitima.cartas)
+        ):
+            raise ValueError(
+                "Informe um índice válido da carta "
+                "que será revelada."
+            )
+
+        if self.sucesso_desafio:
+            self.historico.append("SUCESSO NO DESAFIO")
+        else:
+            self.historico.append("FALHA NO DESAFIO")
+
         carta_perdida = vitima.cartas[indice_carta]
         vitima.descartar_carta(carta_perdida)
 
@@ -380,19 +470,16 @@ class EstadoDoJogo:
 
         if self.acao_pendente is None:
             raise ValueError("Nenhuma acao para ser resolvida.")
-        
-        if self.bloqueio and not self.sucesso_desafio is True:
-            self.historico.append(f"Acao bloqueada.")
+
+        motivo = self._motivo_sem_efeito()
+
+        if motivo is not None:
+            self.historico.append(motivo)
             self.acao_pendente = None
             return
-        
-        if (not self.bloqueio) and self.sucesso_desafio is True:
-            self.historico.append(f"Acao contestada.")
-            self.acao_pendente = None
-            return
-       
+
         # Valida a carta que será perdida
-        if self.acao_pendente in {Acao.GOLPE, Acao.ASSASSINAR}:
+        if self.acao_pendente in ACOES_QUE_TIRAM_INFLUENCIA:
 
             if (
                 type(indice_carta) is not int
@@ -424,15 +511,10 @@ class EstadoDoJogo:
             jogador.moedas += 3
 
         # 12.4. GOLPE DE ESTADO (-7 moedas)
-        elif self.acao_pendente == Acao.GOLPE:
-            jogador.moedas -= 7
-            
-            vitima.descartar_carta(carta_perdida)
-
         # 12.5. ASSASSINAR (-3 moedas)
-        elif self.acao_pendente == Acao.ASSASSINAR:
-            jogador.moedas -= 3
-            
+        elif self.acao_pendente in CUSTO_POR_ACAO:
+            jogador.moedas -= CUSTO_POR_ACAO[self.acao_pendente]
+
             vitima.descartar_carta(carta_perdida)
 
         # 12.6. EXTORQUIR / CAPITÃO
@@ -478,7 +560,7 @@ class EstadoDoJogo:
 
         self.historico.append(descricao)
 
-        if self.acao_pendente in {Acao.GOLPE, Acao.ASSASSINAR}:
+        if self.acao_pendente in ACOES_QUE_TIRAM_INFLUENCIA:
             descricao2 = f"{vitima.nome} perdeu {carta_perdida.personagem.value}"
             self.historico.append(descricao2)
 
@@ -552,7 +634,7 @@ class EstadoDoJogo:
         self.baralho.extend(devolvidas)
 
         # Embaralha novamente o baralho
-        random.shuffle(self.baralho)
+        self.rng.shuffle(self.baralho)
 
               
         self.troca_pendente = False
@@ -571,6 +653,7 @@ class EstadoDoJogo:
             self.influencia_declarada_bloqueio = None
             self.desafio = None
             self.sucesso_desafio = None
+            self.desafio_pendente = False
             return
 
     # 17. FIM DE TURNO
@@ -623,4 +706,9 @@ class EstadoDoJogo:
         else:
             print(f"Turno de: {self.jogador_da_vez.nome}")
 
-        print(f"Histórico: {self.historico}")
+    # 19. MOSTRAR O HISTÓRICO, UM EVENTO POR LINHA
+    def mostrar_historico(self):
+        print("\n===== HISTÓRICO =====\n")
+
+        for evento in self.historico:
+            print(evento)
