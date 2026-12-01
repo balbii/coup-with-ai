@@ -3,11 +3,12 @@ import time
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from api.app import app, partidas
-from api.servico import FABRICAS_AGENTES
+from api.servico import FABRICAS_AGENTES, logger
 from jogo import Acao, Agente, Carta, Personagem, Reacao, TipoReacao, jogar_turno
 
 
@@ -40,13 +41,13 @@ class AgenteFixo(Agente):
 
 def preparar():
     partidas.clear()
-    FABRICAS_AGENTES["fixo"] = lambda nome: AgenteFixo(nome)
-    FABRICAS_AGENTES["troca"] = lambda nome: AgenteFixo(nome, Acao.TROCAR)
-    FABRICAS_AGENTES["imposto"] = lambda nome: AgenteFixo(nome, Acao.IMPOSTO)
+    FABRICAS_AGENTES["fixo"] = lambda nome, rng: AgenteFixo(nome)
+    FABRICAS_AGENTES["troca"] = lambda nome, rng: AgenteFixo(nome, Acao.TROCAR)
+    FABRICAS_AGENTES["imposto"] = lambda nome, rng: AgenteFixo(nome, Acao.IMPOSTO)
 
 
-def criar(client, assentos):
-    resposta = client.post("/partidas", json={"jogadores": assentos})
+def criar(client, assentos, **campos):
+    resposta = client.post("/partidas", json={"jogadores": assentos, **campos})
     assert resposta.status_code == 201, resposta.text
     return resposta.json()
 
@@ -263,7 +264,7 @@ def test_rejeita_dois_humanos_e_agente_nao_registrado():
 
 def test_assassinato_bloqueado_sem_desafio():
     preparar()
-    FABRICAS_AGENTES["condessa"] = lambda nome: AgenteFixo(
+    FABRICAS_AGENTES["condessa"] = lambda nome, rng: AgenteFixo(
         nome, reacao=Reacao(TipoReacao.BLOQUEIO, Personagem.CONDESSA))
     with TestClient(app) as client:
         criada = criar(client, [humano(), agente(tipo="condessa")])
@@ -283,7 +284,7 @@ def test_assassinato_bloqueado_sem_desafio():
 
 def test_assassinato_bloqueio_valido_desafiado():
     preparar()
-    FABRICAS_AGENTES["condessa"] = lambda nome: AgenteFixo(
+    FABRICAS_AGENTES["condessa"] = lambda nome, rng: AgenteFixo(
         nome, reacao=Reacao(TipoReacao.BLOQUEIO, Personagem.CONDESSA))
     with TestClient(app) as client:
         criada = criar(client, [humano(), agente(tipo="condessa")])
@@ -308,9 +309,9 @@ def test_assassinato_bloqueio_valido_desafiado():
 def test_assassinato_bloqueio_falso_desafiado():
     preparar()
     trava = Event()
-    FABRICAS_AGENTES["condessa_falsa"] = lambda nome: AgenteFixo(
+    FABRICAS_AGENTES["condessa_falsa"] = lambda nome, rng: AgenteFixo(
         nome, reacao=Reacao(TipoReacao.BLOQUEIO, Personagem.CONDESSA))
-    FABRICAS_AGENTES["proximo_pausado"] = lambda nome: AgenteFixo(nome, pausa_acao=trava)
+    FABRICAS_AGENTES["proximo_pausado"] = lambda nome, rng: AgenteFixo(nome, pausa_acao=trava)
     try:
         with TestClient(app) as client:
             criada = criar(client, [humano(), agente("Bia", "condessa_falsa"),
@@ -341,7 +342,7 @@ def test_assassinato_bloqueio_falso_desafiado():
 def test_desafio_de_acao_bem_sucedido_e_equivalencia():
     preparar()
     desafio = Reacao(TipoReacao.DESAFIO)
-    FABRICAS_AGENTES["desafiador"] = lambda nome: AgenteFixo(nome, reacao=desafio)
+    FABRICAS_AGENTES["desafiador"] = lambda nome, rng: AgenteFixo(nome, reacao=desafio)
     with TestClient(app) as client:
         criada = criar(client, [humano(), agente(tipo="desafiador")])
         pid, token = criada["partida_id"], criada["token_jogador"]
@@ -377,7 +378,7 @@ def test_desafio_de_acao_bem_sucedido_e_equivalencia():
 def test_desafio_de_acao_malsucedido():
     preparar()
     trava = Event()
-    FABRICAS_AGENTES["desafiador_pausado"] = lambda nome: AgenteFixo(
+    FABRICAS_AGENTES["desafiador_pausado"] = lambda nome, rng: AgenteFixo(
         nome, reacao=Reacao(TipoReacao.DESAFIO), pausa_acao=trava)
     try:
         with TestClient(app) as client:
@@ -427,6 +428,84 @@ def test_reconexao_websocket():
             assert "decisao_pendente" not in recuperado
 
 
+def test_visao_agente_durante_reacoes():
+    preparar()
+    visoes = []
+
+    class AgenteObservaReacao(AgenteFixo):
+        def reagir(self, estado):
+            visoes.append((self.nome, estado))
+            return self.reacao
+
+    FABRICAS_AGENTES["capitao"] = lambda nome, rng: AgenteObservaReacao(
+        nome, reacao=Reacao(TipoReacao.BLOQUEIO, Personagem.CAPITAO))
+    FABRICAS_AGENTES["observa_reacao"] = lambda nome, rng: AgenteObservaReacao(nome)
+    with TestClient(app) as client:
+        criada = criar(client, [humano(), agente(tipo="capitao"),
+                               agente("Caio", "observa_reacao")])
+        pid, token = criada["partida_id"], criada["token_jogador"]
+        decidir(client, pid, token, criada["estado"], "acao", acao="EXTORQUIR", alvo_id="j2")
+        janela = esperar(client, pid, token, lambda e: e["bloqueio"] == "j2"
+                         and e["aguardando"] == "j1")
+        decidir(client, pid, token, janela, "reacao", reacao="PASSAR")
+        final = esperar(client, pid, token, lambda e: e["fase"] == "acao"
+                        and e["aguardando"] == "j1" and e["ultima_sequencia"] > 0)
+        resolucao = next(e for e in final["eventos"] if e["tipo"] == "acao_resolvida")
+        assert resolucao["dados"]["teve_efeito"] is False
+
+    assert [nome for nome, _ in visoes] == ["Bia", "Caio"]
+    for nome, visao in visoes:
+        assert visao.acao_pendente is Acao.EXTORQUIR
+        assert visao.autor_acao.nome == "Ana" and visao.alvo_acao.nome == "Bia"
+        assert visao.autor_acao.cartas is None
+        assert all((j.cartas is not None) == (j.nome == nome) for j in visao.jogadores)
+        assert not hasattr(visao, "baralho") and not hasattr(visao, "rng")
+        assert visao.desafio is None and visao.sucesso_desafio is None
+    antes, depois = [visao for _, visao in visoes]
+    assert antes.bloqueio is None and antes.influencia_declarada_bloqueio is None
+    assert depois.bloqueio is depois.alvo_acao and depois.bloqueio.cartas is None
+    assert depois.influencia_declarada_bloqueio is Personagem.CAPITAO
+
+
+def test_seed_reproduz_partida_automatica():
+    preparar()
+    assentos = [agente(nome, "aleatorio") for nome in ("Ana", "Bia", "Caio")]
+    with TestClient(app) as client:
+        criadas = [criar(client, assentos, seed=seed) for seed in (0, 1, 0)]
+        finais = [esperar(client, p["partida_id"], p["token_observador"],
+                          lambda e: e["status"] != "em_andamento") for p in criadas]
+
+    assert all(visao["status"] == "finalizada" for visao in finais)
+    assert finais[0]["eventos"] == finais[2]["eventos"]
+    assert finais[0]["jogadores"] == finais[2]["jogadores"]
+    assert finais[0]["vencedor"] == finais[2]["vencedor"]
+    assert finais[0]["eventos"] != finais[1]["eventos"]
+    assert finais[0]["partida_id"] != finais[2]["partida_id"]
+    assert criadas[0]["token_observador"] != criadas[2]["token_observador"]
+    assert all("seed" not in p and "seed" not in p["estado"] for p in criadas)
+
+
+def test_falha_de_agente_registra_traceback():
+    preparar()
+
+    class AgenteComFalha(AgenteFixo):
+        def escolher_acao(self, estado):
+            raise RuntimeError("detalhe interno da falha")
+
+    FABRICAS_AGENTES["falha"] = lambda nome, rng: AgenteComFalha(nome)
+    with patch.object(logger, "handle") as registrar, TestClient(app) as client:
+        criada = criar(client, [agente("A", "falha"), humano()])
+        final = esperar(client, criada["partida_id"], criada["token_jogador"],
+                        lambda e: e["status"] == "erro")
+
+    registrar.assert_called_once()
+    registro = registrar.call_args.args[0]
+    assert registro.exc_info[0] is RuntimeError and registro.exc_info[2] is not None
+    assert evento(final, "partida_interrompida")["dados"] == {}
+    assert final["decisao_pendente"] is None
+    assert "detalhe interno da falha" not in json.dumps(final)
+
+
 if __name__ == "__main__":
     casos = [
         ("criação, turno humano e observador", test_criar_turno_humano_e_acesso_observador),
@@ -443,6 +522,9 @@ if __name__ == "__main__":
         ("desafio bem-sucedido e equivalência", test_desafio_de_acao_bem_sucedido_e_equivalencia),
         ("desafio malsucedido", test_desafio_de_acao_malsucedido),
         ("reconexão WebSocket", test_reconexao_websocket),
+        ("visão do agente durante reações", test_visao_agente_durante_reacoes),
+        ("seed reproduz partida automática", test_seed_reproduz_partida_automatica),
+        ("falha de agente registra traceback", test_falha_de_agente_registra_traceback),
     ]
     for numero, (descricao, caso) in enumerate(casos, 1):
         caso()

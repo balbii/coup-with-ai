@@ -2,7 +2,7 @@ import asyncio
 
 from fastapi import FastAPI, Header, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictInt
 
 from .servico import ErroAPI, SessaoPartida
 
@@ -15,6 +15,7 @@ class AssentoEntrada(BaseModel):
 
 class CriarPartidaEntrada(BaseModel):
     jogadores: list[AssentoEntrada]
+    seed: StrictInt | None = None
 
 
 class DecisaoEntrada(BaseModel):
@@ -55,7 +56,7 @@ def token_http(authorization: str | None):
 
 @app.post("/partidas", status_code=201)
 async def criar_partida(entrada: CriarPartidaEntrada):
-    partida = SessaoPartida([j.model_dump() for j in entrada.jogadores])
+    partida = SessaoPartida([j.model_dump() for j in entrada.jogadores], seed=entrada.seed)
     partidas[partida.id] = partida
     await partida.iniciar()
     token = partida.token_humano or partida.token_observador

@@ -1,14 +1,18 @@
 import asyncio
 from copy import deepcopy
 from dataclasses import dataclass
+import logging
 import random
 import secrets
 from typing import Callable
 from uuid import uuid4
 
-from jogo import Acao, AgenteAleatorio, Carta, EstadoDoJogo, Personagem, Reacao, TipoReacao
+from jogo import Acao, Agente, AgenteAleatorio, Carta, EstadoDoJogo, Personagem, Reacao, TipoReacao
 from jogo.componentes import ACOES_COM_ALVO
 from .coordenador import EventoTurno, PedidoDecisao, conduzir_turno
+
+
+logger = logging.getLogger(__name__)
 
 
 class ErroAPI(Exception):
@@ -44,7 +48,16 @@ class VisaoAgente:
             )
             for jogador in estado.jogadores
         )
+        jogadores_por_nome = {j.nome: j for j in self.jogadores}
         self.jogador_da_vez = self.jogadores[estado.turno_atual]
+        self.acao_pendente = estado.acao_pendente
+        self.autor_acao = self.jogador_da_vez if self.acao_pendente is not None else None
+        self.alvo_acao = jogadores_por_nome[estado.alvo_acao.nome] if estado.alvo_acao else None
+        self.bloqueio = jogadores_por_nome[estado.bloqueio.nome] if estado.bloqueio else None
+        self.influencia_declarada_bloqueio = estado.influencia_declarada_bloqueio
+        self.desafio = jogadores_por_nome[estado.desafio.nome] if estado.desafio else None
+        self.desafio_pendente = estado.desafio_pendente
+        self.sucesso_desafio = estado.sucesso_desafio
         self.historico = tuple(deepcopy(evento) for evento in eventos)
         self._nome = nome
         self._acoes = tuple(estado.acoes_disponiveis())
@@ -61,13 +74,14 @@ class VisaoAgente:
         return list(self._reacoes) if nome == self._nome else []
 
 
-FABRICAS_AGENTES: dict[str, Callable[[str], object]] = {
-    "aleatorio": lambda nome: AgenteAleatorio(nome, random.Random()),
+FABRICAS_AGENTES: dict[str, Callable[[str, random.Random], Agente]] = {
+    "aleatorio": AgenteAleatorio,
 }
 
 
 class SessaoPartida:
-    def __init__(self, assentos: list[dict], fabricas=None, max_turnos: int = 500):
+    def __init__(self, assentos: list[dict], fabricas=None, max_turnos: int = 500,
+                 *, seed: int | None = None):
         if not 2 <= len(assentos) <= 6:
             raise ErroAPI(422, "assentos_invalidos", "Informe de 2 a 6 jogadores.")
         nomes = [a["nome"] for a in assentos]
@@ -97,10 +111,12 @@ class SessaoPartida:
         self.token_humano = secrets.token_urlsafe(32) if self.humano else None
         self.token_observador = secrets.token_urlsafe(32)
         self.agentes = {
-            a["nome"]: self.fabricas[a["agente_id"]](a["nome"])
-            for a in assentos if a["controlador"] == "agente"
+            a["nome"]: self.fabricas[a["agente_id"]](
+                a["nome"], random.Random(f"agente:{seed}:{i}" if seed is not None else None)
+            )
+            for i, a in enumerate(assentos) if a["controlador"] == "agente"
         }
-        self.estado = EstadoDoJogo.nova_partida(nomes)
+        self.estado = EstadoDoJogo.nova_partida(nomes, seed=seed)
         self.lock = asyncio.Lock()
         self.inscritos: set[asyncio.Queue] = set()
         self.eventos: list[dict] = []
@@ -332,19 +348,19 @@ class SessaoPartida:
 
     async def _avancar_agentes(self):
         while True:
-            async with self.lock:
-                if (self.status != "em_andamento" or self.pedido is None
-                        or self.pedido.jogador == self.humano):
-                    return
-                pedido = self.pedido
-                versao = self.versao
-                agente = self.agentes[pedido.jogador]
-                visao = VisaoAgente(self.estado, pedido.jogador, self.eventos)
-                jogador = next(j for j in visao.jogadores if j.nome == pedido.jogador)
-                opcoes = ([Carta(c.personagem) for c in self.estado.opcoes_de_troca()]
-                          if pedido.tipo == "troca" else None)
-
             try:
+                async with self.lock:
+                    if (self.status != "em_andamento" or self.pedido is None
+                            or self.pedido.jogador == self.humano):
+                        return
+                    pedido = self.pedido
+                    versao = self.versao
+                    agente = self.agentes[pedido.jogador]
+                    visao = VisaoAgente(self.estado, pedido.jogador, self.eventos)
+                    jogador = next(j for j in visao.jogadores if j.nome == pedido.jogador)
+                    opcoes = ([Carta(c.personagem) for c in self.estado.opcoes_de_troca()]
+                              if pedido.tipo == "troca" else None)
+
                 if pedido.tipo == "acao":
                     decisao = await asyncio.to_thread(agente.escolher_acao, visao)
                 elif pedido.tipo == "reacao":
@@ -358,6 +374,7 @@ class SessaoPartida:
                         continue
                     self._aplicar(self._validar_resultado(decisao))
             except Exception:
+                logger.exception("Falha ao avançar agentes na partida %s", self.id)
                 async with self.lock:
                     self.status = "erro"
                     self.pedido = None
