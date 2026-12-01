@@ -1,6 +1,6 @@
 # coup-with-ai
 
-Implementação do jogo de cartas Coup com agentes de IA. Projeto acadêmico, Python puro, sem dependências externas.
+Implementação do jogo de cartas Coup com agentes de IA. O motor é Python puro; a API web usa FastAPI.
 
 As regras seguidas são as de [chickencoup.com](https://chickencoup.com), com uma decisão da casa: desafio e bloqueio são respostas mutuamente exclusivas a uma ação. Se alguém desafia, a janela de bloqueio fecha, mesmo quando o desafio falha.
 
@@ -13,7 +13,9 @@ jogo/
   agentes.py       interface Agente e o AgenteAleatorio
   partida.py       o ciclo de jogo: turnos, reações e fim de partida
 main.py            roda uma partida automática do início ao fim
-test.py            suíte de testes
+tests/test.py      suíte de testes do motor
+api/               API HTTP/WebSocket e coordenação das partidas
+tests/test_api.py  testes de integração da API
 ```
 
 A regra fica inteira dentro de `estado.py`. O loop em `partida.py` não conhece regra nenhuma: ele pergunta ao estado o que é legal, pergunta ao agente o que fazer, e devolve a escolha ao estado. O agente só lê o estado, nunca o modifica. É essa separação que vai permitir trocar o `AgenteAleatorio` por um agente de IA sem tocar no loop.
@@ -21,11 +23,55 @@ A regra fica inteira dentro de `estado.py`. O loop em `partida.py` não conhece 
 ## Como rodar
 
 ```bash
-python3 test.py      # a suíte de testes
-python3 main.py      # uma partida inteira, do começo ao fim
+python -m tests.test      # a suíte de testes do motor
+python main.py            # uma partida inteira, do começo ao fim
+
+python -m tests.test_api
 ```
 
-## test.py
+## API do backend
+
+Instale as dependências e inicie o servidor com um único processo:
+
+```bash
+python -m pip install -r requirements.txt
+python -m uvicorn api.app:app --reload
+```
+
+A documentação interativa fica em `http://127.0.0.1:8000/docs`. Para criar uma partida com um humano e um agente aleatório:
+
+```bash
+curl -X POST http://127.0.0.1:8000/partidas \
+  -H "Content-Type: application/json" \
+  -d '{"jogadores":[{"nome":"Ana","controlador":"humano"},{"nome":"Bia","controlador":"agente","agente_id":"aleatorio"}]}'
+```
+
+A resposta traz `partida_id`, `token_jogador`, `token_observador` e `estado`. No estado do jogador, `decisao_pendente.id` identifica a escolha atual. Substitua os valores abaixo pelos recebidos na criação:
+
+```bash
+curl -X POST http://127.0.0.1:8000/partidas/PARTIDA_ID/decisoes \
+  -H "Authorization: Bearer TOKEN_JOGADOR" \
+  -H "Content-Type: application/json" \
+  -d '{"decisao_id":"d1","tipo":"acao","acao":"RENDA"}'
+
+curl http://127.0.0.1:8000/partidas/PARTIDA_ID \
+  -H "Authorization: Bearer TOKEN_OBSERVADOR"
+```
+
+As decisões aceitas são `acao` (`acao`, `alvo_id` quando necessário), `reacao` (`PASSAR`, `DESAFIO` ou `BLOQUEIO` com `influencia`), `carta_perdida` (`indice`) e `troca` (`indices`). Use sempre o `decisao_pendente.id` mais recente. O observador só consulta o estado público; seu token não autoriza decisões. Para uma partida apenas entre agentes, crie de dois a seis assentos com `controlador: "agente"`, sem assento humano.
+
+O `POST /partidas` também aceita `seed` como inteiro opcional no mesmo nível de `jogadores`. Com a mesma versão do código, a mesma seed, os mesmos assentos na mesma ordem e as mesmas decisões humanas (se houver), o motor e o agente `aleatorio` reproduzem a partida. Cada agente usa um gerador próprio derivado da seed. IDs e tokens continuam independentes da seed. Use esse campo para testes e simulações controladas, pois quem conhece a seed pode reconstruir a distribuição inicial de cartas. O estado e os eventos da API omitem a seed.
+
+### Atualizações pelo WebSocket
+
+1. Abra `ws://127.0.0.1:8000/partidas/PARTIDA_ID/eventos` e envie `{"token":"TOKEN"}` assim que a conexão abrir. Use o token de jogador para receber suas opções privadas e o de observador para acompanhar o estado público. Envie decisões humanas pelo `POST`, como no exemplo acima.
+2. A primeira mensagem contém o estado atual e o histórico acumulado. Cada mensagem seguinte contém o estado atual e os eventos posteriores ao último envio dessa conexão. Use `versao` para saber qual estado é mais recente e `eventos[].sequencia` para processar os eventos em ordem. Guarde a última sequência processada por partida.
+3. Ao reconectar, autentique novamente e ignore os eventos cuja `sequencia` já foi processada, pois a primeira mensagem traz o histórico desde o início. Para buscar somente os eventos que faltam via HTTP, use `GET /partidas/PARTIDA_ID?desde=N` com o token e a última sequência processada em `N`. O campo `ultima_sequencia` indica até onde vai o histórico daquele estado.
+4. Partidas entre agentes começam assim que são criadas e podem terminar antes da conexão. Use `token_observador` e leia todos os eventos de cada mensagem, pois várias jogadas podem chegar juntas em um único estado. Confira `status` para identificar quando a partida terminou ou foi interrompida.
+
+As partidas e eventos ficam em memória e exigem um único processo do servidor. Não há persistência nem retomada após reinício. O registro de agentes contém apenas `aleatorio`; novos tipos podem ser adicionados sem mudar os endpoints. A interface `Agente` ainda não tipa uma visão observável, recebe objetos mutáveis e o histórico do motor é texto livre. A API usa cópias observáveis e eventos estruturados sem alterar essa interface nesta issue.
+
+## tests/test.py
 
 A suíte é um script de asserts executados no nível do módulo, sem framework. Rodar o arquivo é rodar os testes.
 
