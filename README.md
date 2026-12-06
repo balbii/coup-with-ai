@@ -16,6 +16,7 @@ main.py            roda uma partida automática do início ao fim
 tests/test.py      suíte de testes do motor
 api/               API HTTP/WebSocket e coordenação das partidas
 tests/test_api.py  testes de integração da API
+frontend/          interface web em React
 ```
 
 A regra fica inteira dentro de `estado.py`. O loop em `partida.py` não conhece regra nenhuma: ele pergunta ao estado o que é legal, pergunta ao agente o que fazer, e devolve a escolha ao estado. O agente só lê o estado, nunca o modifica. É essa separação que vai permitir trocar o `AgenteAleatorio` por um agente de IA sem tocar no loop.
@@ -70,6 +71,18 @@ O `POST /partidas` também aceita `seed` como inteiro opcional no mesmo nível d
 4. Partidas entre agentes começam assim que são criadas e podem terminar antes da conexão. Use `token_observador` e leia todos os eventos de cada mensagem, pois várias jogadas podem chegar juntas em um único estado. Confira `status` para identificar quando a partida terminou ou foi interrompida.
 
 As partidas e eventos ficam em memória e exigem um único processo do servidor. Não há persistência nem retomada após reinício. O registro de agentes contém apenas `aleatorio`; novos tipos podem ser adicionados sem mudar os endpoints. A interface `Agente` ainda não tipa uma visão observável, recebe objetos mutáveis e o histórico do motor é texto livre. A API usa cópias observáveis e eventos estruturados sem alterar essa interface nesta issue.
+
+## Jogar no navegador
+
+Inicie a API conforme a seção anterior. Em outro terminal, com Node.js 20.19+ ou 22.12+, execute na raiz do projeto:
+
+```bash
+cd frontend
+npm i
+npm run dev
+```
+
+Abra o jogo em `http://127.0.0.1:5173`. 
 
 ## tests/test.py
 
