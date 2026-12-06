@@ -199,9 +199,11 @@ class SessaoPartida:
         if pedido is None:
             return None
         if pedido.tipo == "acao":
+            acoes = self.estado.acoes_disponiveis()
             return {
-                "acoes": [a.name for a in self.estado.acoes_disponiveis()],
+                "acoes": [a.name for a in acoes],
                 "alvos": [self.id_por_nome[j.nome] for j in self.estado.alvos_disponiveis()],
+                "acoes_com_alvo": [a.name for a in acoes if a in ACOES_COM_ALVO],
             }
         if pedido.tipo == "reacao":
             return {"reacoes": [
