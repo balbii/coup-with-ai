@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, StrictInt
 
 from .servico import ErroAPI, SessaoPartida
-
+from .torneios import router as torneios_router
 
 class AssentoEntrada(BaseModel):
     nome: str
@@ -30,6 +30,7 @@ class DecisaoEntrada(BaseModel):
 
 
 app = FastAPI(title="Coup com IA", version="0.1.0")
+app.include_router(torneios_router)
 partidas: dict[str, SessaoPartida] = {}
 
 
