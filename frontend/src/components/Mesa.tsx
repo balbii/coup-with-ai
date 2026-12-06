@@ -31,6 +31,8 @@ export function Mesa({ estado, eventos, meuAssento }: {
   const influenciaBloqueio = bloqueioAtual(estado, eventos)
   const suaAcao = estado.fase === 'acao' && estado.jogador_da_vez === meuAssento
   const suaReacao = estado.fase === 'reacao' && estado.aguardando === meuAssento
+  const ultimaAcao = meuAssento === undefined && estado.fase === 'acao'
+    ? eventos.findLast((evento) => evento.tipo === 'acao_resolvida') : undefined
 
   return (
     <section className="mesa" aria-label="Mesa de jogo">
@@ -51,7 +53,10 @@ export function Mesa({ estado, eventos, meuAssento }: {
                 {estado.bloqueio && !suaReacao && <p className="mesa-reacao">Bloqueio de {nome(estado.bloqueio)}{influenciaBloqueio && ` com ${personagens[influenciaBloqueio].nome} declarado`}</p>}
                 {estado.desafio && <p className="mesa-reacao">Desafio de {nome(estado.desafio)}</p>}
               </>
-            ) : <h2>{suaAcao ? 'Seu turno' : estado.fase === 'troca' ? 'Troca de cartas' : 'Escolha de ação'}</h2>}
+            ) : ultimaAcao?.tipo === 'acao_resolvida' ? <>
+              <h2>{nomesAcoes[ultimaAcao.dados.acao]}</h2>
+              <p>Última jogada de {nome(ultimaAcao.dados.jogador)}{ultimaAcao.dados.teve_efeito ? '.' : ' ficou sem efeito.'}</p>
+            </> : <h2>{suaAcao ? 'Seu turno' : estado.fase === 'troca' ? 'Troca de cartas' : 'Escolha de ação'}</h2>}
             {estado.aguardando && estado.aguardando !== meuAssento && <p>Aguardando {nome(estado.aguardando)}.</p>}
           </>
         ) : <h2>{estado.status === 'erro' ? 'Partida interrompida' : 'Fim da partida'}</h2>}

@@ -510,6 +510,40 @@ def test_falha_de_agente_registra_traceback():
     assert "detalhe interno da falha" not in json.dumps(final)
 
 
+def test_intervalo_de_observacao_separa_turnos():
+    preparar()
+    with TestClient(app) as client:
+        inicio = time.monotonic()
+        criada = criar(client, [agente("Ana"), agente("Bia")], intervalo_turno=1)
+        pid, token = criada["partida_id"], criada["token_observador"]
+        assert criada["token_jogador"] is None
+        assert criada["estado"]["intervalo_turno"] == 1 and not criada["estado"]["eventos"]
+        assert "minhas_cartas" not in criada["estado"] and "decisao_pendente" not in criada["estado"]
+        assert client.post(f"/partidas/{pid}/decisoes", headers=cabecalho(token), json={
+            "decisao_id": "d1", "tipo": "acao", "acao": "RENDA",
+        }).status_code == 403
+
+        def dois_turnos(visao):
+            return sum(e["tipo"] == "turno_finalizado" for e in visao["eventos"]) >= 2
+
+        visao = esperar(client, pid, token, dois_turnos)
+        assert time.monotonic() - inicio >= 2
+        turnos = [e for e in visao["eventos"] if e["tipo"] == "turno_finalizado"]
+        assert [e["dados"]["jogador"] for e in turnos[:2]] == ["j1", "j2"]
+
+
+def test_rejeita_intervalo_invalido_ou_partida_com_humano():
+    preparar()
+    with TestClient(app) as client:
+        for intervalo in (-1, 61, 1.5):
+            assert client.post("/partidas", json={
+                "jogadores": [agente("Ana"), agente("Bia")], "intervalo_turno": intervalo,
+            }).status_code == 422
+        assert client.post("/partidas", json={
+            "jogadores": [humano(), agente()], "intervalo_turno": 1,
+        }).status_code == 422
+
+
 if __name__ == "__main__":
     casos = [
         ("criação, turno humano e observador", test_criar_turno_humano_e_acesso_observador),
@@ -529,6 +563,8 @@ if __name__ == "__main__":
         ("visão do agente durante reações", test_visao_agente_durante_reacoes),
         ("seed reproduz partida automática", test_seed_reproduz_partida_automatica),
         ("falha de agente registra traceback", test_falha_de_agente_registra_traceback),
+        ("intervalo separa os turnos observados", test_intervalo_de_observacao_separa_turnos),
+        ("intervalos inválidos são recusados", test_rejeita_intervalo_invalido_ou_partida_com_humano),
     ]
     for numero, (descricao, caso) in enumerate(casos, 1):
         caso()
