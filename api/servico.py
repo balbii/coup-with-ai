@@ -8,6 +8,7 @@ from typing import Callable
 from uuid import uuid4
 
 from jogo import Acao, Agente, AgenteAleatorio, Carta, EstadoDoJogo, Personagem, Reacao, TipoReacao
+from jogo.agente_heuristico import AgenteHeuristico, ConfiguracaoHeuristica, JustificativaHeuristica, PesosHeuristicos
 from jogo.agente_logico import AgenteLogico
 from jogo.componentes import ACOES_COM_ALVO
 from .coordenador import EventoTurno, PedidoDecisao, conduzir_turno
@@ -75,15 +76,30 @@ class VisaoAgente:
         return list(self._reacoes) if nome == self._nome else []
 
 
-FABRICAS_AGENTES: dict[str, Callable[[str, random.Random], Agente]] = {
+def _criar_heuristico(nome: str, _rng: random.Random, configuracao=None):
+    return AgenteHeuristico(nome, configuracao)
+
+
+FABRICAS_AGENTES: dict[str, Callable[..., Agente]] = {
     "aleatorio": AgenteAleatorio,
     "logico": lambda nome, rng: AgenteLogico(nome),
+    "heuristico": _criar_heuristico,
 }
+
+
+def _configuracao_heuristica(dados: dict) -> ConfiguracaoHeuristica:
+    try:
+        pesos = dados.get("pesos")
+        return ConfiguracaoHeuristica(**{**dados, "pesos": PesosHeuristicos(**pesos) if pesos is not None else None})
+    except TypeError as exc:
+        raise ErroAPI(422, "pesos_invalidos", "Informe apenas os quatro pesos heurísticos, todos obrigatórios.") from exc
+    except ValueError as exc:
+        raise ErroAPI(422, "pesos_invalidos", str(exc)) from exc
 
 
 class SessaoPartida:
     def __init__(self, assentos: list[dict], fabricas=None, max_turnos: int = 500,
-                 *, seed: int | None = None):
+                 *, seed: int | None = None, intervalo_turno: int = 0):
         if not 2 <= len(assentos) <= 6:
             raise ErroAPI(422, "assentos_invalidos", "Informe de 2 a 6 jogadores.")
         nomes = [a["nome"] for a in assentos]
@@ -92,6 +108,8 @@ class SessaoPartida:
         humanos = [a for a in assentos if a["controlador"] == "humano"]
         if len(humanos) > 1:
             raise ErroAPI(422, "humanos_invalidos", "Esta versão aceita no máximo um humano.")
+        if intervalo_turno and humanos:
+            raise ErroAPI(422, "intervalo_invalido", "O intervalo entre turnos é exclusivo de partidas entre agentes.")
 
         self.fabricas = fabricas or FABRICAS_AGENTES
         for assento in assentos:
@@ -101,6 +119,10 @@ class SessaoPartida:
                 raise ErroAPI(422, "agente_invalido", "Agente não registrado.")
             if assento["controlador"] == "humano" and assento.get("agente_id") is not None:
                 raise ErroAPI(422, "agente_invalido", "Assento humano não usa agente_id.")
+            if assento.get("config_heuristica") is not None and not (
+                assento["controlador"] == "agente" and assento.get("agente_id") == "heuristico"
+            ):
+                raise ErroAPI(422, "agente_invalido", "A configuração de pesos é exclusiva do agente heurístico.")
 
         self.id = str(uuid4())
         self.assentos = [
@@ -110,14 +132,23 @@ class SessaoPartida:
         self.id_por_nome = {a["nome"]: a["id"] for a in self.assentos}
         self.nome_por_id = {a["id"]: a["nome"] for a in self.assentos}
         self.humano = humanos[0]["nome"] if humanos else None
+        self.intervalo_turno = intervalo_turno
         self.token_humano = secrets.token_urlsafe(32) if self.humano else None
         self.token_observador = secrets.token_urlsafe(32)
-        self.agentes = {
-            a["nome"]: self.fabricas[a["agente_id"]](
-                a["nome"], random.Random(f"agente:{seed}:{i}" if seed is not None else None)
-            )
-            for i, a in enumerate(assentos) if a["controlador"] == "agente"
-        }
+        self.agentes = {}
+        self.configuracoes_heuristicas: dict[str, ConfiguracaoHeuristica] = {}
+        self.justificativas_heuristicas: dict[str, tuple[str, JustificativaHeuristica]] = {}
+        for i, assento in enumerate(assentos):
+            if assento["controlador"] != "agente":
+                continue
+            nome = assento["nome"]
+            fabrica = self.fabricas[assento["agente_id"]]
+            rng = random.Random(f"agente:{seed}:{i}" if seed is not None else None)
+            dados = assento.get("config_heuristica")
+            agente = fabrica(nome, rng) if dados is None else fabrica(nome, rng, _configuracao_heuristica(dados))
+            self.agentes[nome] = agente
+            if isinstance(agente, AgenteHeuristico):
+                self.configuracoes_heuristicas[self.id_por_nome[nome]] = agente.configuracao
         self.estado = EstadoDoJogo.nova_partida(nomes, seed=seed)
         self.lock = asyncio.Lock()
         self.inscritos: set[asyncio.Queue] = set()
@@ -257,6 +288,8 @@ class SessaoPartida:
                 }
             else:
                 visao["decisao_pendente"] = None
+        elif self.intervalo_turno:
+            visao["intervalo_turno"] = self.intervalo_turno
         return visao
 
     async def ler(self, token: str, desde: int = 0):
@@ -366,6 +399,8 @@ class SessaoPartida:
                               if pedido.tipo == "troca" else None)
 
                 if pedido.tipo == "acao":
+                    if self.intervalo_turno:
+                        await asyncio.sleep(self.intervalo_turno)
                     decisao = await asyncio.to_thread(agente.escolher_acao, visao)
                 elif pedido.tipo == "reacao":
                     decisao = await asyncio.to_thread(agente.reagir, visao)
@@ -376,7 +411,12 @@ class SessaoPartida:
                 async with self.lock:
                     if self.versao != versao or self.pedido != pedido:
                         continue
+                    decisao_id = self.decisao_id
                     self._aplicar(self._validar_resultado(decisao))
+                    if isinstance(agente, AgenteHeuristico) and agente.justificativa is not None:
+                        self.justificativas_heuristicas[decisao_id] = (
+                            self.id_por_nome[pedido.jogador], agente.justificativa,
+                        )
             except Exception:
                 logger.exception("Falha ao avançar agentes na partida %s", self.id)
                 async with self.lock:

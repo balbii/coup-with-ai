@@ -63,6 +63,7 @@ export interface EstadoPublico {
   fase: Pedido['tipo'] | null
   aguardando: string | null
   vencedor: string | null
+  intervalo_turno?: number
 }
 
 export interface EstadoJogador extends EstadoPublico {
@@ -71,7 +72,8 @@ export interface EstadoJogador extends EstadoPublico {
   decisao_pendente: Pedido | null
 }
 
-export type Atualizacao = EstadoJogador & { eventos: Evento[] }
+export type EstadoVisivel = EstadoPublico | EstadoJogador
+export type Atualizacao = EstadoVisivel & { eventos: Evento[] }
 
 export interface PartidaCriada {
   partida_id: string
@@ -80,6 +82,20 @@ export interface PartidaCriada {
   estado: Atualizacao
 }
 
+export interface PesosHeuristicos {
+  agressividade: number
+  economia: number
+  sobrevivencia: number
+  tolerancia_risco: number
+}
+
+export type PerfilPredefinido = 'ofensivo' | 'equilibrado' | 'defensivo'
+export type PerfisHeuristicos = Record<PerfilPredefinido, PesosHeuristicos>
+export interface ConfiguracaoHeuristica {
+  perfil: PerfilPredefinido | 'personalizado'
+  pesos: PesosHeuristicos
+}
+
 export type EntradaAssento =
   | { nome: string; controlador: 'humano' }
-  | { nome: string; controlador: 'agente'; agente_id: string }
+  | { nome: string; controlador: 'agente'; agente_id: string; config_heuristica?: ConfiguracaoHeuristica }

@@ -1,4 +1,4 @@
-import type { Atualizacao, EntradaAssento, PartidaCriada, RespostaDecisao } from './contratos'
+import type { Atualizacao, EntradaAssento, PartidaCriada, PerfisHeuristicos, RespostaDecisao } from './contratos'
 
 export class ErroApi extends Error {
   constructor(public status: number, mensagem: string) {
@@ -22,10 +22,14 @@ async function requisicao<T>(url: string, init: RequestInit = {}, token?: string
   return resposta.json() as Promise<T>
 }
 
-export function criarPartida(jogadores: EntradaAssento[]) {
+export function criarPartida(jogadores: EntradaAssento[], intervalo_turno?: number) {
   return requisicao<PartidaCriada>('/partidas', {
-    method: 'POST', body: JSON.stringify({ jogadores }),
+    method: 'POST', body: JSON.stringify({ jogadores, intervalo_turno }),
   })
+}
+
+export function consultarPerfisHeuristicos(signal: AbortSignal) {
+  return requisicao<PerfisHeuristicos>('/agentes/heuristico/perfis', { signal })
 }
 
 export function consultarPartida(id: string, token: string, desde: number, signal: AbortSignal) {

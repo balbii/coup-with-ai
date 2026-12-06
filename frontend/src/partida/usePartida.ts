@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { conectarPartida } from '../api/conexao'
-import type { Atualizacao, EstadoJogador, Evento, RespostaDecisao } from '../api/contratos'
+import type { Atualizacao, EstadoVisivel, Evento, RespostaDecisao } from '../api/contratos'
 import { consultarPartida, enviarDecisao, ErroApi } from '../api/http'
 
 interface Sessao {
-  estado: EstadoJogador
+  estado: EstadoVisivel
   eventos: Evento[]
   cursor: number
 }
@@ -112,7 +112,7 @@ export function usePartida(inicial: Atualizacao, token: string) {
     return () => controle.abort()
   }, [lacuna, perdida, recuperar, sessao.cursor])
 
-  const habilitada = emJogo && conexao === 'conectado' && !enviando && !perdida
+  const habilitada = 'meu_assento' in sessao.estado && emJogo && conexao === 'conectado' && !enviando && !perdida
 
   function tentarNovamente() {
     setConexao('reconectando')
@@ -120,7 +120,7 @@ export function usePartida(inicial: Atualizacao, token: string) {
   }
 
   async function decidir(resposta: RespostaDecisao) {
-    const pedido = sessao.estado.decisao_pendente
+    const pedido = 'decisao_pendente' in sessao.estado ? sessao.estado.decisao_pendente : null
     if (!habilitada || envio.current || !pedido || pedido.tipo !== resposta.tipo) return
     const controle = new AbortController()
     envio.current = controle

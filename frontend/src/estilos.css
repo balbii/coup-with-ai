@@ -120,6 +120,14 @@ h2 { font-size: 1.28rem; line-height: 1.28; letter-spacing: -.018em; }
 .composicao-status, .composicao-aviso { color: var(--suave); font-size: .875rem; }
 .composicao > .composicao-status { margin-top: .3rem; }
 .composicao-aviso { margin-top: .35rem; color: var(--violeta-escuro); }
+.pesos-heuristicos { display: grid; min-width: 0; gap: .8rem; }
+.pesos-heuristicos legend { margin-bottom: .5rem; font-weight: 650; }
+.pesos-heuristicos .pesos-heuristicos + .pesos-heuristicos { padding-top: .35rem; margin-top: .25rem; }
+.peso-heuristico { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .2rem .65rem; }
+.peso-heuristico label { font-size: .9375rem; font-weight: 650; }
+.peso-heuristico output { font-variant-numeric: tabular-nums; }
+.peso-heuristico input { grid-column: 1 / -1; width: 100%; min-height: 1.65rem; accent-color: var(--violeta); }
+.peso-heuristico p { grid-column: 1 / -1; }
 .lobby-form > .botao { width: 100%; min-height: 3rem; }
 
 .jogo { width: min(90rem, calc(100% - 3rem)); margin: 0 auto; padding: 1.5rem 0 2rem; }
@@ -128,6 +136,7 @@ h2 { font-size: 1.28rem; line-height: 1.28; letter-spacing: -.018em; }
 .jogo-topo h1 span { color: var(--violeta); }
 .jogo-grade { display: grid; grid-template-columns: minmax(0, 1fr) minmax(16rem, 21rem); align-items: start; gap: 1rem; }
 .jogo-principal, .jogo-decisao { display: grid; gap: .8rem; min-width: 0; }
+.observacao-controles { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
 .mesa, .mao, .painel-decisao, .historico, .resultado, .aviso-conexao, .espera {
   background: var(--superficie);
   border: 1px solid var(--borda);
