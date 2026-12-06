@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from jogo.agente_heuristico import PERFIS_HEURISTICOS, PerfilHeuristico
 from .servico import ErroAPI, SessaoPartida
-
+from .torneios import router as torneios_router
 
 class ConfiguracaoHeuristicaEntrada(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -42,6 +42,7 @@ class DecisaoEntrada(BaseModel):
 
 
 app = FastAPI(title="Coup com IA", version="0.1.0")
+app.include_router(torneios_router)
 partidas: dict[str, SessaoPartida] = {}
 
 

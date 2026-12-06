@@ -8,10 +8,11 @@ from typing import Callable
 from uuid import uuid4
 
 from jogo import Acao, Agente, AgenteAleatorio, Carta, EstadoDoJogo, Personagem, Reacao, TipoReacao
-from jogo.agente_heuristico import AgenteHeuristico, ConfiguracaoHeuristica, JustificativaHeuristica, PesosHeuristicos
 from jogo.agente_logico import AgenteLogico
+from jogo.agente_probabilistico import AgenteProbabilistico
 from jogo.componentes import ACOES_COM_ALVO
 from .coordenador import EventoTurno, PedidoDecisao, conduzir_turno
+from jogo.agente_heuristico import AgenteHeuristico, ConfiguracaoHeuristica, JustificativaHeuristica, PesosHeuristicos
 
 
 logger = logging.getLogger(__name__)
@@ -65,7 +66,8 @@ class VisaoAgente:
         self._acoes = tuple(estado.acoes_disponiveis())
         self._alvos = tuple(j.nome for j in estado.alvos_disponiveis())
         self._reacoes = tuple(estado.reacoes_disponiveis(nome))
-
+        
+        
     def acoes_disponiveis(self):
         return list(self._acoes)
 
@@ -75,7 +77,6 @@ class VisaoAgente:
     def reacoes_disponiveis(self, nome: str):
         return list(self._reacoes) if nome == self._nome else []
 
-
 def _criar_heuristico(nome: str, _rng: random.Random, configuracao=None):
     return AgenteHeuristico(nome, configuracao)
 
@@ -84,22 +85,44 @@ FABRICAS_AGENTES: dict[str, Callable[..., Agente]] = {
     "aleatorio": AgenteAleatorio,
     "logico": lambda nome, rng: AgenteLogico(nome),
     "heuristico": _criar_heuristico,
+    "probabilistico": AgenteProbabilistico,
 }
-
 
 def _configuracao_heuristica(dados: dict) -> ConfiguracaoHeuristica:
     try:
         pesos = dados.get("pesos")
-        return ConfiguracaoHeuristica(**{**dados, "pesos": PesosHeuristicos(**pesos) if pesos is not None else None})
+        return ConfiguracaoHeuristica(**{
+            **dados,
+            "pesos": PesosHeuristicos(**pesos) if pesos is not None else None
+        })
     except TypeError as exc:
         raise ErroAPI(422, "pesos_invalidos", "Informe apenas os quatro pesos heurísticos, todos obrigatórios.") from exc
     except ValueError as exc:
         raise ErroAPI(422, "pesos_invalidos", str(exc)) from exc
 
-
+        
 class SessaoPartida:
     def __init__(self, assentos: list[dict], fabricas=None, max_turnos: int = 500,
                  *, seed: int | None = None, intervalo_turno: int = 0):
+
+        self.intervalo_turno = intervalo_turno
+
+        if type(intervalo_turno) is not int or not 0 <= intervalo_turno <= 60:
+            raise ErroAPI(
+                422,
+                "intervalo_invalido",
+                "O intervalo deve ser um inteiro entre 0 e 60."
+            )
+
+        if intervalo_turno > 0 and any(
+            a["controlador"] == "humano" for a in assentos
+        ):
+            raise ErroAPI(
+                422,
+                "intervalo_invalido",
+                "O intervalo só é permitido em partidas entre agentes."
+            )
+
         if not 2 <= len(assentos) <= 6:
             raise ErroAPI(422, "assentos_invalidos", "Informe de 2 a 6 jogadores.")
         nomes = [a["nome"] for a in assentos]
@@ -108,8 +131,6 @@ class SessaoPartida:
         humanos = [a for a in assentos if a["controlador"] == "humano"]
         if len(humanos) > 1:
             raise ErroAPI(422, "humanos_invalidos", "Esta versão aceita no máximo um humano.")
-        if intervalo_turno and humanos:
-            raise ErroAPI(422, "intervalo_invalido", "O intervalo entre turnos é exclusivo de partidas entre agentes.")
 
         self.fabricas = fabricas or FABRICAS_AGENTES
         for assento in assentos:
@@ -119,11 +140,31 @@ class SessaoPartida:
                 raise ErroAPI(422, "agente_invalido", "Agente não registrado.")
             if assento["controlador"] == "humano" and assento.get("agente_id") is not None:
                 raise ErroAPI(422, "agente_invalido", "Assento humano não usa agente_id.")
-            if assento.get("config_heuristica") is not None and not (
-                assento["controlador"] == "agente" and assento.get("agente_id") == "heuristico"
-            ):
-                raise ErroAPI(422, "agente_invalido", "A configuração de pesos é exclusiva do agente heurístico.")
+         
+            configuracao = assento.get("config_heuristica")
 
+            if configuracao is not None:
+                if (assento["controlador"] != "agente"
+                        or assento.get("agente_id") != "heuristico"):
+                    raise ErroAPI(
+                        422,
+                        "configuracao_invalida",
+                        "A configuração é exclusiva do agente heurístico."
+                    )
+
+                _configuracao_heuristica(configuracao)
+
+            if configuracao is not None:
+                if (assento["controlador"] != "agente"
+                        or assento.get("agente_id") != "heuristico"):
+                    raise ErroAPI(
+                        422,
+                        "configuracao_invalida",
+                        "A configuração é exclusiva do agente heurístico."
+                    )
+
+                _configuracao_heuristica(configuracao)
+                
         self.id = str(uuid4())
         self.assentos = [
             {"id": f"j{i+1}", "nome": a["nome"], "controlador": a["controlador"]}
@@ -132,23 +173,49 @@ class SessaoPartida:
         self.id_por_nome = {a["nome"]: a["id"] for a in self.assentos}
         self.nome_por_id = {a["id"]: a["nome"] for a in self.assentos}
         self.humano = humanos[0]["nome"] if humanos else None
-        self.intervalo_turno = intervalo_turno
         self.token_humano = secrets.token_urlsafe(32) if self.humano else None
         self.token_observador = secrets.token_urlsafe(32)
         self.agentes = {}
-        self.configuracoes_heuristicas: dict[str, ConfiguracaoHeuristica] = {}
-        self.justificativas_heuristicas: dict[str, tuple[str, JustificativaHeuristica]] = {}
-        for i, assento in enumerate(assentos):
-            if assento["controlador"] != "agente":
+
+        self.configuracoes_heuristicas: dict[
+            str, ConfiguracaoHeuristica
+        ] = {}
+
+        self.justificativas_heuristicas: dict[
+            str, tuple[str, JustificativaHeuristica]
+        ] = {}
+
+        for i, a in enumerate(assentos):
+            if a["controlador"] != "agente":
                 continue
-            nome = assento["nome"]
-            fabrica = self.fabricas[assento["agente_id"]]
-            rng = random.Random(f"agente:{seed}:{i}" if seed is not None else None)
-            dados = assento.get("config_heuristica")
-            agente = fabrica(nome, rng) if dados is None else fabrica(nome, rng, _configuracao_heuristica(dados))
-            self.agentes[nome] = agente
-            if isinstance(agente, AgenteHeuristico):
-                self.configuracoes_heuristicas[self.id_por_nome[nome]] = agente.configuracao
+
+            rng = random.Random(
+                f"agente:{seed}:{i}" if seed is not None else None
+            )
+
+            fabrica = self.fabricas[a["agente_id"]]
+
+            if a["agente_id"] == "heuristico":
+                dados = a.get("config_heuristica")
+
+                configuracao = (
+                    _configuracao_heuristica(dados)
+                    if dados is not None
+                    else ConfiguracaoHeuristica()
+                )
+
+                self.configuracoes_heuristicas[
+                    self.id_por_nome[a["nome"]]
+                ] = configuracao
+
+                self.agentes[a["nome"]] = fabrica(
+                    a["nome"], rng, configuracao
+                )
+            else:
+                self.agentes[a["nome"]] = fabrica(
+                    a["nome"], rng
+                )
+
         self.estado = EstadoDoJogo.nova_partida(nomes, seed=seed)
         self.lock = asyncio.Lock()
         self.inscritos: set[asyncio.Queue] = set()
@@ -256,12 +323,15 @@ class SessaoPartida:
             "status": self.status,
             "versao": self.versao,
             "ultima_sequencia": self.sequencia,
+            "intervalo_turno": self.intervalo_turno,
             "jogadores": [
                 {
                     **a,
                     "moedas": j.moedas,
                     "influencias": len(j.cartas),
-                    "cartas_reveladas": [c.personagem.name for c in j.cartas_mortas],
+                    "cartas_reveladas": [
+                        c.personagem.name for c in j.cartas_mortas
+                    ],
                     "vivo": j.esta_vivo,
                 }
                 for a, j in zip(self.assentos, estado.jogadores)
@@ -274,12 +344,20 @@ class SessaoPartida:
             "fase": self.pedido.tipo if self.pedido else None,
             "aguardando": self.id_por_nome[self.pedido.jogador] if self.pedido else None,
             "vencedor": self.id_por_nome[estado.vencedor.nome] if estado.vencedor else None,
-            "eventos": [e for e in self.eventos if e["sequencia"] > desde],
+            "eventos": [
+                e for e in self.eventos if e["sequencia"] > desde
+            ],
         }
+
         if papel == "humano":
-            jogador = next(j for j in estado.jogadores if j.nome == self.humano)
+            jogador = next(
+                j for j in estado.jogadores if j.nome == self.humano
+            )
             visao["meu_assento"] = self.id_por_nome[self.humano]
-            visao["minhas_cartas"] = [c.personagem.name for c in jogador.cartas]
+            visao["minhas_cartas"] = [
+                c.personagem.name for c in jogador.cartas
+            ]
+
             if self.pedido and self.pedido.jogador == self.humano:
                 visao["decisao_pendente"] = {
                     "id": self.decisao_id,
@@ -288,8 +366,7 @@ class SessaoPartida:
                 }
             else:
                 visao["decisao_pendente"] = None
-        elif self.intervalo_turno:
-            visao["intervalo_turno"] = self.intervalo_turno
+
         return visao
 
     async def ler(self, token: str, desde: int = 0):
@@ -397,10 +474,9 @@ class SessaoPartida:
                     jogador = next(j for j in visao.jogadores if j.nome == pedido.jogador)
                     opcoes = ([Carta(c.personagem) for c in self.estado.opcoes_de_troca()]
                               if pedido.tipo == "troca" else None)
-
+                if pedido.tipo == "acao" and self.intervalo_turno > 0:
+                    await asyncio.sleep(self.intervalo_turno)
                 if pedido.tipo == "acao":
-                    if self.intervalo_turno:
-                        await asyncio.sleep(self.intervalo_turno)
                     decisao = await asyncio.to_thread(agente.escolher_acao, visao)
                 elif pedido.tipo == "reacao":
                     decisao = await asyncio.to_thread(agente.reagir, visao)
@@ -411,12 +487,21 @@ class SessaoPartida:
                 async with self.lock:
                     if self.versao != versao or self.pedido != pedido:
                         continue
-                    decisao_id = self.decisao_id
-                    self._aplicar(self._validar_resultado(decisao))
-                    if isinstance(agente, AgenteHeuristico) and agente.justificativa is not None:
-                        self.justificativas_heuristicas[decisao_id] = (
-                            self.id_por_nome[pedido.jogador], agente.justificativa,
-                        )
+
+                    decisao = self._validar_resultado(decisao)
+
+                    if isinstance(agente, AgenteHeuristico):
+                        justificativa = agente.justificativa
+
+                        if justificativa is not None:
+                            self.justificativas_heuristicas[
+                                self.decisao_id
+                            ] = (
+                                self.id_por_nome[pedido.jogador],
+                                justificativa
+                            )
+
+                    self._aplicar(decisao)
             except Exception:
                 logger.exception("Falha ao avançar agentes na partida %s", self.id)
                 async with self.lock:
