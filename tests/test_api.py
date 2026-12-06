@@ -109,6 +109,10 @@ def test_criar_turno_humano_e_acesso_observador():
         observador = criada["token_observador"]
         assert token and observador and token != observador
         assert len(criada["estado"]["minhas_cartas"]) == 2
+        opcoes = criada["estado"]["decisao_pendente"]["opcoes"]
+        assert opcoes["acoes_com_alvo"] == ["EXTORQUIR"]
+        assert set(opcoes["acoes_com_alvo"]) <= set(opcoes["acoes"])
+        assert opcoes["alvos"] == ["j2"]
 
         publica = client.get(f"/partidas/{pid}", headers=cabecalho(observador)).json()
         assert "minhas_cartas" not in publica
