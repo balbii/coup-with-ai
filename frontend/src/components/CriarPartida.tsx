@@ -3,9 +3,9 @@ import type { PartidaCriada } from '../api/contratos'
 import { criarPartida, ErroApi } from '../api/http'
 
 const tiposAgente = [
-  { id: 'aleatorio', nome: 'Aleatório', disponivel: true },
-  { id: 'heuristico', nome: 'Heurístico', disponivel: false },
-  { id: 'logico', nome: 'Lógico', disponivel: false },
+  { id: 'aleatorio', nome: 'Aleatório' },
+  { id: 'heuristico', nome: 'Heurístico' },
+  { id: 'logico', nome: 'Lógico' },
 ] as const
 const maximoAgentes = 5
 type TipoAgente = typeof tiposAgente[number]['id']
@@ -17,11 +17,7 @@ export function CriarPartida({ entrar }: { entrar: (partida: PartidaCriada) => v
   const [criando, setCriando] = useState(false)
   const ocupada = useRef(false)
   const total = tiposAgente.reduce((soma, { id }) => soma + quantidades[id], 0)
-  const indisponiveis = tiposAgente.filter(({ id, disponivel }) => !disponivel && quantidades[id] > 0)
-  const composicaoValida = total >= 1 && total <= maximoAgentes && indisponiveis.length === 0
-  const avisoComposicao = indisponiveis.length > 0
-    ? `Para jogar agora, deixe ${indisponiveis.map(({ nome }) => nome).join(' e ')} em zero.`
-    : total === 0 ? 'Escolha ao menos um adversário.' : null
+  const composicaoValida = total >= 1 && total <= maximoAgentes
 
   async function enviar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault()
@@ -70,14 +66,10 @@ export function CriarPartida({ entrar }: { entrar: (partida: PartidaCriada) => v
         </div>
         <fieldset className="campo composicao" aria-describedby="total-agentes" disabled={criando}>
           <legend>Adversários</legend>
-          {tiposAgente.map(({ id, nome, disponivel }) => (
+          {tiposAgente.map(({ id, nome }) => (
             <div className="composicao-linha" key={id}>
-              <div>
-                <label htmlFor={`quantidade-${id}`}>{nome}</label>
-                {!disponivel && <p id={`situacao-${id}`} className="composicao-status">Em desenvolvimento</p>}
-              </div>
+              <label htmlFor={`quantidade-${id}`}>{nome}</label>
               <select id={`quantidade-${id}`} value={quantidades[id]}
-                aria-describedby={disponivel ? undefined : `situacao-${id}`}
                 onChange={(evento) => {
                   const quantidade = Number(evento.target.value)
                   setQuantidades((atuais) => ({ ...atuais, [id]: quantidade }))
@@ -89,7 +81,7 @@ export function CriarPartida({ entrar }: { entrar: (partida: PartidaCriada) => v
             </div>
           ))}
           <p id="total-agentes" className="composicao-status" aria-live="polite">{total} de {maximoAgentes} vagas preenchidas</p>
-          {avisoComposicao && <p className="composicao-aviso" role="status">{avisoComposicao}</p>}
+          {total === 0 && <p className="composicao-aviso" role="status">Escolha ao menos um adversário.</p>}
         </fieldset>
         {erro && <p className="mensagem-erro" role="alert">{erro}</p>}
         <button className="botao botao-primario" type="submit" disabled={criando || !composicaoValida}>{criando ? 'Criando partida…' : 'Jogar partida'}</button>
