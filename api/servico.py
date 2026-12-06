@@ -8,6 +8,7 @@ from typing import Callable
 from uuid import uuid4
 
 from jogo import Acao, Agente, AgenteAleatorio, Carta, EstadoDoJogo, Personagem, Reacao, TipoReacao
+from jogo.agente_logico import AgenteLogico
 from jogo.componentes import ACOES_COM_ALVO
 from .coordenador import EventoTurno, PedidoDecisao, conduzir_turno
 
@@ -76,6 +77,7 @@ class VisaoAgente:
 
 FABRICAS_AGENTES: dict[str, Callable[[str, random.Random], Agente]] = {
     "aleatorio": AgenteAleatorio,
+    "logico": lambda nome, rng: AgenteLogico(nome),
 }
 
 
