@@ -35,12 +35,16 @@ export function CriarPartida({ entrar }: { entrar: (partida: PartidaCriada) => v
     setCriando(true)
     setErro(null)
     try {
-      const estrategias = tiposAgente.flatMap(({ id }) => Array.from({ length: quantidades[id] }, () => id))
-      const nomesAgentes = Array.from({ length: total + 1 }, (_, i) => `Agente ${i + 1}`)
-        .filter((agente) => agente !== nomeHumano)
+      const adversarios = tiposAgente.flatMap(({ id, nome }) => {
+        const quantidade = quantidades[id]
+        return Array.from({ length: quantidade + 1 }, (_, i) => `Agente ${nome} ${i + 1}`)
+          .filter((nomeAgente) => nomeAgente !== nomeHumano)
+          .slice(0, quantidade)
+          .map((nomeAgente) => ({ nome: nomeAgente, controlador: 'agente' as const, agente_id: id }))
+      })
       const criada = await criarPartida([
         { nome: nomeHumano, controlador: 'humano' },
-        ...estrategias.map((agente_id, i) => ({ nome: nomesAgentes[i], controlador: 'agente' as const, agente_id })),
+        ...adversarios,
       ])
       if (!criada.token_jogador) throw new Error('Credencial de jogador ausente')
       entrar(criada)
