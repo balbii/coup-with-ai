@@ -9,8 +9,10 @@ from uuid import uuid4
 
 from jogo import Acao, Agente, AgenteAleatorio, Carta, EstadoDoJogo, Personagem, Reacao, TipoReacao
 from jogo.agente_logico import AgenteLogico
+from jogo.agente_probabilistico import AgenteProbabilistico
 from jogo.componentes import ACOES_COM_ALVO
 from .coordenador import EventoTurno, PedidoDecisao, conduzir_turno
+
 
 
 logger = logging.getLogger(__name__)
@@ -78,8 +80,8 @@ class VisaoAgente:
 FABRICAS_AGENTES: dict[str, Callable[[str, random.Random], Agente]] = {
     "aleatorio": AgenteAleatorio,
     "logico": lambda nome, rng: AgenteLogico(nome),
+    "probabilistico": AgenteProbabilistico,
 }
-
 
 class SessaoPartida:
     def __init__(self, assentos: list[dict], fabricas=None, max_turnos: int = 500,
