@@ -7,6 +7,7 @@ const tiposAgente = [
   { id: 'aleatorio', nome: 'Aleatório' },
   { id: 'heuristico', nome: 'Heurístico' },
   { id: 'logico', nome: 'Lógico' },
+  { id: 'probabilistico', nome: 'Probabilístico' },
 ] as const
 type TipoAgente = typeof tiposAgente[number]['id']
 
@@ -14,7 +15,9 @@ export function CriarPartida({ entrar }: { entrar: (partida: PartidaCriada) => v
   const [nome, setNome] = useState('')
   const [somenteAgentes, setSomenteAgentes] = useState(false)
   const [intervalo, setIntervalo] = useState('10')
-  const [quantidades, setQuantidades] = useState<Record<TipoAgente, number>>({ aleatorio: 1, heuristico: 0, logico: 0 })
+  const [quantidades, setQuantidades] = useState<Record<TipoAgente, number>>({
+    aleatorio: 1, heuristico: 0, logico: 0, probabilistico: 0,
+  })
   const [heuristica, setHeuristica] = useState<ConfiguracoesHeuristicas>({ modo: 'conjunto', individuais: {} })
   const [erro, setErro] = useState<string | null>(null)
   const [criando, setCriando] = useState(false)

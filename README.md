@@ -70,7 +70,7 @@ O `POST /partidas` também aceita `seed` como inteiro opcional no mesmo nível d
 3. Ao reconectar, autentique novamente e ignore os eventos cuja `sequencia` já foi processada, pois a primeira mensagem traz o histórico desde o início. Para buscar somente os eventos que faltam via HTTP, use `GET /partidas/PARTIDA_ID?desde=N` com o token e a última sequência processada em `N`. O campo `ultima_sequencia` indica até onde vai o histórico daquele estado.
 4. Partidas entre agentes começam assim que são criadas e podem terminar antes da conexão. Use `token_observador` e leia todos os eventos de cada mensagem, pois várias jogadas podem chegar juntas em um único estado. Confira `status` para identificar quando a partida terminou ou foi interrompida.
 
-As partidas e eventos ficam em memória e exigem um único processo do servidor. Não há persistência nem retomada após reinício. O registro aceita `aleatorio`, `logico` e `heuristico`. A interface `Agente` ainda não tipa uma visão observável, recebe objetos mutáveis e o histórico do motor é texto livre. A API usa cópias observáveis e eventos estruturados sem alterar essa interface.
+As partidas e eventos ficam em memória e exigem um único processo do servidor. Não há persistência nem retomada após reinício. O registro aceita `aleatorio`, `logico`, `heuristico` e `probabilistico`.
 
 ## Jogar no navegador
 
