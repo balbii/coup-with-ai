@@ -1,21 +1,33 @@
 import asyncio
+from dataclasses import asdict
+from typing import Annotated
 
 from fastapi import FastAPI, Header, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
+from jogo.agente_heuristico import PERFIS_HEURISTICOS, PerfilHeuristico
 from .servico import ErroAPI, SessaoPartida
+from .torneios import router as torneios_router
+
+class ConfiguracaoHeuristicaEntrada(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    perfil: PerfilHeuristico = PerfilHeuristico.EQUILIBRADO
+    pesos: dict[str, StrictInt] | None = None
 
 
 class AssentoEntrada(BaseModel):
     nome: str
     controlador: str
     agente_id: str | None = None
+    config_heuristica: ConfiguracaoHeuristicaEntrada | None = None
 
 
 class CriarPartidaEntrada(BaseModel):
     jogadores: list[AssentoEntrada]
     seed: StrictInt | None = None
+    intervalo_turno: Annotated[StrictInt, Field(ge=0, le=60)] = 0
 
 
 class DecisaoEntrada(BaseModel):
@@ -30,6 +42,7 @@ class DecisaoEntrada(BaseModel):
 
 
 app = FastAPI(title="Coup com IA", version="0.1.0")
+app.include_router(torneios_router)
 partidas: dict[str, SessaoPartida] = {}
 
 
@@ -54,9 +67,16 @@ def token_http(authorization: str | None):
     return authorization[7:]
 
 
+@app.get("/agentes/heuristico/perfis")
+def perfis_heuristicos():
+    return {perfil.value: asdict(pesos) for perfil, pesos in PERFIS_HEURISTICOS.items()}
+
+
 @app.post("/partidas", status_code=201)
 async def criar_partida(entrada: CriarPartidaEntrada):
-    partida = SessaoPartida([j.model_dump() for j in entrada.jogadores], seed=entrada.seed)
+    partida = SessaoPartida(
+        [j.model_dump() for j in entrada.jogadores], seed=entrada.seed, intervalo_turno=entrada.intervalo_turno,
+    )
     partidas[partida.id] = partida
     await partida.iniciar()
     token = partida.token_humano or partida.token_observador
